@@ -25,7 +25,7 @@ use std::fmt;
 
 /// What reims-ctl tells a host it runs no VMs on, for a create or a start there.
 pub const UNSUPPORTED: &str = "reims-ctl runs x86-64 VMs on Linux and Windows x86-64 hosts, \
-                               and arm64 VMs on arm64 Macs, arm64 Linux, and x86-64 Linux and Windows";
+                               and arm64 VMs on arm64 Macs, arm64 Linux, x86-64 Linux, and Windows";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Os {
@@ -540,7 +540,7 @@ impl Profile {
     pub fn supported_on(host: Host) -> &'static [Profile] {
         match (host.os, host.arch) {
             (Os::Linux | Os::Windows, Arch::X86_64) => &[Profile::Q35X86_64, Profile::VmappleArm64],
-            (Os::Mac | Os::Linux, Arch::Aarch64) => &[Profile::VmappleArm64],
+            (Os::Mac | Os::Linux | Os::Windows, Arch::Aarch64) => &[Profile::VmappleArm64],
             _ => &[],
         }
     }
@@ -583,6 +583,8 @@ impl Profile {
             (Profile::Q35X86_64, Os::Windows, _) => "whpx",
             (Profile::Q35X86_64, ..) => "kvm",
             (Profile::VmappleArm64, Os::Mac, _) => "hvf",
+            // Windows on Arm gives a VM no 16 KiB pages or EL2 we can rely on: emulated.
+            (Profile::VmappleArm64, Os::Windows, _) => "tcg",
             (Profile::VmappleArm64, _, Arch::Aarch64) => "kvm",
             (Profile::VmappleArm64, ..) => "tcg",
         }
@@ -624,7 +626,7 @@ impl Profile {
     /// so there the VM's CPU signs with nothing: the guest runs as it does on an arm64 host, and
     /// a forged pointer is not caught. On an arm64 host pointers are signed whatever runs the VM.
     pub fn emulated_cpu(self, host: Host) -> Option<&'static str> {
-        (self == Profile::VmappleArm64 && self.accel(host) == "tcg" && host.arch == Arch::X86_64)
+        (self == Profile::VmappleArm64 && self.accel(host) == "tcg")
             .then_some("max,pauth-null=on")
     }
 

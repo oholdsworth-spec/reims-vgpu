@@ -1,0 +1,65 @@
+# Builds reims-ctl, the library and QEMU natively for Windows on Arm. This branch carries this
+# workflow alone; upstream's ci.yml and release.yml are left out so that a push runs one build.
+name: Windows on Arm
+
+on:
+  push:
+    branches: [windows-arm64]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-arm64
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-11-arm
+    timeout-minutes: 330
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      PLATFORM: windows-arm64
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: url.https://github.com/qemu/.insteadOf
+      GIT_CONFIG_VALUE_0: https://gitlab.com/qemu-project/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c # v2.34.0
+        with:
+          msystem: CLANGARM64
+          path-type: inherit
+          update: true
+          install: git
+      - name: Version
+        run: |
+          v=$(TZ=UTC0 git show -s --date=format-local:%Y-%m-%d --format=%cd HEAD).$(git rev-parse --short=7 HEAD)
+          echo "REIMS_VGPU_VERSION=$v" >> "$GITHUB_ENV"
+      - name: Build
+        env:
+          REIMS_INSTALL_SKIP_HOST_CHECKS: '1'
+          XDG_DATA_HOME: ${{ runner.temp }}/stage/data
+          XDG_CACHE_HOME: ${{ runner.temp }}/stage/cache
+          CARGO_INSTALL_ROOT: ${{ runner.temp }}/stage/cargo
+        run: scripts/install-ctl.sh --yes
+      - name: Pack
+        id: pack
+        run: |
+          archive=$(.github/release.sh package "$PLATFORM" "$REIMS_VGPU_VERSION" "$RUNNER_TEMP/stage" "$RUNNER_TEMP/out")
+          echo "archive=$(cygpath -w "$archive")" >> "$GITHUB_OUTPUT"
+      - name: Run the archive unpacked
+        env:
+          ARCHIVE: ${{ steps.pack.outputs.archive }}
+        run: .github/release.sh check "$ARCHIVE" "$PLATFORM" "$REIMS_VGPU_VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reims-vgpu-windows-arm64
+          path: ${{ steps.pack.outputs.archive }}
+          if-no-files-found: error
+          compression-level: 0

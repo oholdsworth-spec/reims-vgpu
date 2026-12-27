@@ -158,6 +158,26 @@ pacman_tries() {
 }
 
 OS="$(uname -s)" ARCH="$(uname -m)"
+# MSYS2's own programs are x86-64 ones, also on Windows on Arm, so uname can't tell: its shell does.
+MSYS_ENV=clang64 MSYS_PKG=mingw-w64-clang-x86_64 WIN_ARCH=x86_64
+if [[ ${MSYSTEM:-} == CLANGARM64 ]]; then
+  OS=CLANGARM64 ARCH=aarch64
+  MSYS_ENV=clangarm64 MSYS_PKG=mingw-w64-clang-aarch64 WIN_ARCH=aarch64
+fi
+# dlls_of FILE...: the DLLs of MSYS2's environment that each FILE loads, and those load, a path a
+# line. MSYS2's ldd, an x86-64 program, reads no arm64 file, so the import tables are read.
+dlls_of() {
+  local queue=("$@") f name seen=' '
+  while ((${#queue[@]})); do
+    f=${queue[0]} queue=("${queue[@]:1}")
+    while read -r name; do
+      [[ -f /$MSYS_ENV/bin/$name && $seen != *" ${name,,} "* ]] || continue
+      seen+="${name,,} "
+      echo "/$MSYS_ENV/bin/$name"
+      queue+=("/$MSYS_ENV/bin/$name")
+    done < <(llvm-readobj --coff-imports "$f" | tr -d '\r' | sed -n 's/^ *Name: *\(.*\.dll\)$/\1/Ip')
+  done
+}
 # The udev rule file USB passthrough takes on Linux, which the host's checks
 # below write. Its first line lets QEMU, running as the user, open USB devices;
 # its second keeps usbmuxd off an iPhone or iPad while a VM given it runs.
@@ -266,6 +286,14 @@ case "$OS/$ARCH" in
     QEMU_TARGETS=(x86_64-softmmu aarch64-softmmu)
     QEMU_CONFIGURE=(--enable-whpx --enable-spice-protocol --enable-spice --disable-sdl --enable-gtk
       --enable-slirp --enable-libusb --enable-usb-redir --enable-gnutls --enable-zstd --disable-guest-agent
+      --extra-cflags=-Wno-pragma-pack --bindir=bin)
+    ;;
+  CLANGARM64/aarch64)
+    # Windows on Arm: arm64 VMs alone, under TCG, in MSYS2's CLANGARM64 shell.
+    PLATFORM=windows-arm64
+    QEMU_TARGETS=(aarch64-softmmu)
+    QEMU_CONFIGURE=(--disable-whpx --enable-spice-protocol --disable-spice --disable-sdl --disable-gtk
+      --enable-slirp --disable-libusb --disable-usb-redir --enable-gnutls --enable-zstd --disable-guest-agent
       --extra-cflags=-Wno-pragma-pack --bindir=bin)
     ;;
   Darwin/arm64)
@@ -604,6 +632,8 @@ dnf_pkgs=(gcc gcc-c++ make git curl ca-certificates pkgconf-pkg-config python3 n
 # decodes the reims-graphics device's video.
 msys2_pkgs=(git curl diffutils make
   mingw-w64-clang-x86_64-{clang,lld,pkgconf,meson,ninja,cmake,python,glib2,pixman,libslirp,gtk3,libusb,usbredir,gnutls,dtc,spice-protocol,spice,zstd,libva,mesa})
+[[ $OS != CLANGARM64 ]] || msys2_pkgs=(git curl diffutils make
+  mingw-w64-clang-aarch64-{clang,lld,llvm-tools,pkgconf,meson,ninja,cmake,python,glib2,pixman,libslirp,gnutls,dtc,spice-protocol,zstd})
 # not_installed NAME...: those of the packages NAME that pacman finds installed neither by name nor
 # as what an installed package provides, one a line. One pacman answers for all of them: on
 # Windows each start of a program is slow, and one pacman a package took 68 s with nothing said.
@@ -624,7 +654,7 @@ offer_missing() {
 }
 case "$OS $distro_id $distro_like " in
   Darwin*) ;;
-  MINGW* | MSYS*)
+  MINGW* | MSYS* | CLANGARM64*)
     while read -r p; do missing+=("$p"); done < <(not_installed "${msys2_pkgs[@]}")
     offer_missing pacman "pacman -S --needed" pacman_tries -S --needed --noconfirm
     ;;
@@ -817,7 +847,7 @@ CARGO_BIN="${CARGO_HOME:-$USER_HOME/.cargo}/bin"
 # On Windows, rustup's host is x86_64-pc-windows-gnullvm, whose builds link with
 # CLANG64's clang, so the build needs no Visual Studio.
 RUSTUP_ARGS=()
-[[ $WINDOWS == 1 ]] && RUSTUP_ARGS=(--default-host x86_64-pc-windows-gnullvm)
+[[ $WINDOWS == 1 ]] && RUSTUP_ARGS=(--default-host "$WIN_ARCH-pc-windows-gnullvm")
 if [[ -x "$CARGO_BIN/rustup" ]]; then
   export PATH="$CARGO_BIN:$PATH"
 fi
@@ -843,8 +873,8 @@ fi
 if [[ $WINDOWS == 1 ]]; then
   CHANNEL="$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' "$ROOT/rust-toolchain.toml")"
   [[ -n $CHANNEL ]] || die "$(shown "$ROOT/rust-toolchain.toml") names no channel"
-  export RUSTUP_TOOLCHAIN="$CHANNEL-x86_64-pc-windows-gnullvm"
-  rustup toolchain install --profile minimal "$RUSTUP_TOOLCHAIN" ||
+  export RUSTUP_TOOLCHAIN="$CHANNEL-$WIN_ARCH-pc-windows-gnullvm"
+  rustup toolchain install --force-non-host --profile minimal "$RUSTUP_TOOLCHAIN" ||
     die "rustup could not install $RUSTUP_TOOLCHAIN, the toolchain the build runs on Windows"
   # Every C and C++ build below runs CLANG64's clang and llvm-ar, whatever
   # compiler the environment names. A user's CC named Visual Studio's cl.exe:
@@ -855,8 +885,8 @@ if [[ $WINDOWS == 1 ]]; then
   # CMAKE_GENERATOR_<target> before CMAKE_GENERATOR, and chooses MSYS Makefiles
   # itself where neither is set. CLANG64's ar is llvm-ar.
   export CC=clang CXX=clang++ AR=llvm-ar CMAKE_GENERATOR="MSYS Makefiles"
-  export CC_x86_64_pc_windows_gnullvm=clang CXX_x86_64_pc_windows_gnullvm=clang++ \
-    AR_x86_64_pc_windows_gnullvm=llvm-ar CMAKE_GENERATOR_x86_64_pc_windows_gnullvm="MSYS Makefiles"
+  export "CC_${WIN_ARCH}_pc_windows_gnullvm=clang" "CXX_${WIN_ARCH}_pc_windows_gnullvm=clang++" \
+    "AR_${WIN_ARCH}_pc_windows_gnullvm=llvm-ar" "CMAKE_GENERATOR_${WIN_ARCH}_pc_windows_gnullvm=MSYS Makefiles"
   # Python, which QEMU's configure, meson and QEMU's own build scripts run in,
   # writes to a pipe in Windows' code page, which the MSYS2 shell reads as
   # UTF-8, and the environment's paths can have a letter that page lacks:
@@ -1057,6 +1087,17 @@ if [[ $SKIP_QEMU == 0 ]]; then
     # too, with what they load, which the library opens by name when the
     # device's video starts (so ldd lists none of them): libva looks for the
     # driver beside itself.
+    if [[ $OS == CLANGARM64 ]]; then
+      bins=()
+      for exe in "${QEMU_BINARIES[@]}" qemu-img.exe "$HELPER"; do bins+=("$STAGE$PREFIX/bin/$exe"); done
+      # libva and its Direct3D 12 driver, video's, only where MSYS2 has them for arm64.
+      for dll in libva libva_win32 vaon12_drv_video; do
+        [[ ! -f /clangarm64/bin/$dll.dll ]] || { echo "/clangarm64/bin/$dll.dll"; dlls_of "/clangarm64/bin/$dll.dll"; }
+      done >"$STAGE/dlls"
+      dlls_of "${bins[@]}" >>"$STAGE/dlls"
+      sort -u "$STAGE/dlls" | while read -r dll; do cp "$dll" "$STAGE$PREFIX/bin/"; done
+      rm "$STAGE/dlls"
+    else
     {
       for exe in "${QEMU_BINARIES[@]}" qemu-img.exe "$HELPER"; do
         ldd "$STAGE$PREFIX/bin/$exe" | awk '$3 ~ "^/clang64/" { print $3 }'
@@ -1066,8 +1107,9 @@ if [[ $SKIP_QEMU == 0 ]]; then
         ldd "/clang64/bin/$dll.dll" | awk '$3 ~ "^/clang64/" { print $3 }'
       done
     } | sort -u | while read -r dll; do cp "$dll" "$STAGE$PREFIX/bin/"; done
+    fi
     # Run with the DLLs in the staged install, as QEMU starts outside MSYS2.
-    if ! PATH= "$STAGE$PREFIX/bin/$QEMU_BINARY" -device help | grep -F '"usb-redir"' >/dev/null; then
+    if [[ $OS != CLANGARM64 ]] && ! PATH= "$STAGE$PREFIX/bin/$QEMU_BINARY" -device help | grep -F '"usb-redir"' >/dev/null; then
       die "the staged Windows QEMU cannot load its usb-redir device"
     fi
   else

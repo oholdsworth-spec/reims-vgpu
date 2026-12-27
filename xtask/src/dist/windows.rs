@@ -39,7 +39,11 @@ use crate::util::Res;
 
 /// The target the library is built for: MinGW's, with LLVM's runtime, which QEMU's Windows build
 /// links.
-pub const TARGET: &str = "x86_64-pc-windows-gnullvm";
+pub const TARGET: &str = if cfg!(target_arch = "aarch64") {
+    "aarch64-pc-windows-gnullvm"
+} else {
+    "x86_64-pc-windows-gnullvm"
+};
 
 /// LLVM's archiver, symbol lister and object copier, as MSYS2's CLANG64 environment names them.
 const AR: &str = "llvm-ar";

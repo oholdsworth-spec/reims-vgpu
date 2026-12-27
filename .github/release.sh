@@ -85,6 +85,9 @@
 # tag, rehearsal-VERSION, is neither a weekly's nor a nightly's, so prune and the weekly's notes
 # never take it.
 set -euo pipefail
+# The MSYS2 environment a Windows build runs in: CLANG64, or CLANGARM64 on Windows on Arm.
+MSYS_ENV=clang64 MSYS_PKG=mingw-w64-clang-x86_64 WIN_ARCH=x86_64
+[[ ${MSYSTEM:-} != CLANGARM64 ]] || MSYS_ENV=clangarm64 MSYS_PKG=mingw-w64-clang-aarch64 WIN_ARCH=aarch64
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # A weekly's tag is the version; a nightly's is the version after `nightly-`.
@@ -155,7 +158,7 @@ deb_of() {
 # naming where it came from.
 # LGPL-3.0 is GPL-3.0's terms with permissions added, so GPL-3.0's text goes with it.
 msys2_ours() {
-  case ${1#mingw-w64-clang-x86_64-} in
+  case ${1#"$MSYS_PKG-"} in
     # gmp's LGPL3 or GPL: the LGPL version 3 or later, or the GPL version 2 or later (its README).
     gmp | nettle)
       printf '%s\n' LICENSES/LGPL-3.0-or-later.txt LICENSES/GPL-3.0-or-later.txt LICENSES/GPL-2.0-or-later.txt
@@ -199,12 +202,12 @@ msys2_licences() {
     done <<<"$ours"
     return 0
   fi
-  files=$(pacman -Qlq "$pkg" | grep '^/clang64/share/licenses/.*[^/]$' ||
-    pacman -Qlq "$pkg" | grep -iE '^/clang64/.*/(copying|licen[cs]e|notice)[^/]*$' || true)
+  files=$(pacman -Qlq "$pkg" | grep "^/$MSYS_ENV/share/licenses/.*[^/]\$" ||
+    pacman -Qlq "$pkg" | grep -iE "^/$MSYS_ENV/.*/(copying|licen[cs]e|notice)[^/]*\$" || true)
   [[ -n $files ]] || die "$pkg installs no licence file, and release.sh keeps no text for it (msys2_ours)"
   while read -r f; do
-    to=${f#/clang64/share/licenses/}
-    to=${to#/clang64/}
+    to=${f#"/$MSYS_ENV/share/licenses/"}
+    to=${to#"/$MSYS_ENV/"}
     mkdir -p "$(dirname "$dir/$to")"
     cp "$f" "$dir/$to"
     names+=("$to")
@@ -314,6 +317,7 @@ rust_licences() {
     linux-arm64) target=aarch64-unknown-linux-gnu ;;
     macos-arm64) target=aarch64-apple-darwin ;;
     windows-x86_64) target=x86_64-pc-windows-gnullvm ;;
+    windows-arm64) target=aarch64-pc-windows-gnullvm ;;
     *) die "no Rust target for $platform" ;;
   esac
   mkdir -p "$dir"
@@ -459,7 +463,7 @@ third_party() { # PLATFORM ARCHIVE-ROOT CARRIED
       echo "  where it installs no licence text, reims-vgpu's copies of the texts its licence names:"
       local dll pkg
       for dll in "$root"/qemu/bin/*.dll; do
-        pkg=$(pacman -Qqo "/clang64/bin/${dll##*/}" 2>/dev/null) ||
+        pkg=$(pacman -Qqo "/$MSYS_ENV/bin/${dll##*/}" 2>/dev/null) ||
           die "${dll##*/} in qemu/bin is from no MSYS2 package"
         echo "$pkg ${dll##*/}"
       done | sort | awk '
@@ -530,7 +534,7 @@ opener() {
   (
     cd "$ROOT"
     PATH="$(unix "${CARGO_HOME:-${USERPROFILE:-$HOME}/.cargo}")/bin:$PATH"
-    RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)-x86_64-pc-windows-gnullvm
+    RUSTUP_TOOLCHAIN=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)-$WIN_ARCH-pc-windows-gnullvm
     export RUSTUP_TOOLCHAIN CARGO_TARGET_DIR
     CARGO_TARGET_DIR=$(native "$dir")
     cargo build --release --locked --manifest-path crates/reims-ctl-gui/open/Cargo.toml
