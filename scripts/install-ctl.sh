@@ -632,8 +632,10 @@ dnf_pkgs=(gcc gcc-c++ make git curl ca-certificates pkgconf-pkg-config python3 n
 # decodes the reims-graphics device's video.
 msys2_pkgs=(git curl diffutils make
   mingw-w64-clang-x86_64-{clang,lld,pkgconf,meson,ninja,cmake,python,glib2,pixman,libslirp,gtk3,libusb,usbredir,gnutls,dtc,spice-protocol,spice,zstd,libva,mesa})
+# On Windows on Arm, less what the QEMU of x86-64 VMs alone links. gtk3 brings the EGL and Khronos
+# headers that SDL3's build includes.
 [[ $OS != CLANGARM64 ]] || msys2_pkgs=(git curl diffutils make
-  mingw-w64-clang-aarch64-{clang,lld,llvm-tools,pkgconf,meson,ninja,cmake,python,glib2,pixman,libslirp,gnutls,dtc,spice-protocol,zstd})
+  mingw-w64-clang-aarch64-{clang,lld,llvm-tools,pkgconf,meson,ninja,cmake,python,glib2,pixman,libslirp,gtk3,gnutls,dtc,spice-protocol,zstd,libva,mesa})
 # not_installed NAME...: those of the packages NAME that pacman finds installed neither by name nor
 # as what an installed package provides, one a line. One pacman answers for all of them: on
 # Windows each start of a program is slow, and one pacman a package took 68 s with nothing said.
